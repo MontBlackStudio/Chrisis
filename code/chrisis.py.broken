@@ -1,0 +1,125 @@
+🟢 Memoria persistente funcionando:
+
+ANTES:
+[memory] stats: {'files': 0, 'total_entries': 0, ...}
+[memory] últimos turnos: []
+
+DESPUÉS DEL APPEND:
+{'files': 1, 'total_entries': 2, 'today_file': '/home/chris/chrisis/logs/conversations/2026-04-29.jsonl'}
+[{'role': 'user', 'content': 'test message'}, {'role': 'assistant', 'content': 'test response'}]
+
+Append OK, load_recent_turns OK, file en disco creado. Memoria al disco limpia.
+1.6 — Integrar memoria en chrisis.py
+
+Reemplazo del archivo principal para que:
+
+    Cargue turnos previos al arrancar
+    Guarde cada turno en disco
+    Mantenga continuidad entre sesiones
+
+bash
+
+cat > ~/chrisis/code/chrisis.py << 'EOF'
+"""
+Chrisis CLI — conversación interactiva con identidad + memoria persistente.
+
+Uso:
+    python chrisis.py
+
+Comandos especiales:
+    /salir o /exit   → terminar
+    /reset           → limpiar conversación actual (no borra historial en disco)
+    /soul            → mostrar primeros 500 chars del system prompt
+    /stats           → ver estadísticas de memoria
+    /historial       → ver últimos 5 turnos cargados
+"""
+import sys
+
+from soul import load_system_prompt
+from ollama_client import chat
+from memory import append_turn, load_recent_turns, stats
+from config import OLLAMA_MODEL, USER_NAME, HISTORY_TURNS
+
+
+def banner():
+    print("=" * 60)
+    print(f"  CHRISIS — local en {OLLAMA_MODEL}")
+    print(f"  Hablando como {USER_NAME}")
+    print(f"  Comandos: /salir /reset /soul /stats /historial")
+    print("=" * 60)
+
+
+def main():
+    banner()
+
+    # Cargar system prompt una vez
+    system_prompt = load_system_prompt()
+
+    # Cargar últimos turnos del disco como contexto
+    previous_turns = load_recent_turns(HISTORY_TURNS)
+    if previous_turns:
+        print(f"[memory] Cargados {len(previous_turns)} mensajes previos del disco")
+    else:
+        print(f"[memory] Sin historial previo. Empezando fresco.")
+
+    # Conversation history empieza con system prompt + turnos previos
+    messages = [{"role": "system", "content": system_prompt}] + previous_turns
+
+    while True:
+        try:
+            user_input = input(f"\n{USER_NAME}> ").strip()
+        except (KeyboardInterrupt, EOFError):
+            print("\n[chrisis] Hasta luego.")
+            break
+
+        if not user_input:
+            continue
+
+        # Comandos especiales
+        if user_input in ("/salir", "/exit", "/quit"):
+            print("[chrisis] Hasta luego.")
+            break
+
+        if user_input == "/reset":
+            messages = [{"role": "system", "content": system_prompt}]
+            print("[chrisis] Conversación reiniciada en memoria (historial en disco intacto).")
+            continue
+
+        if user_input == "/soul":
+            print("\n--- PRIMEROS 500 CHARS DEL SYSTEM PROMPT ---")
+            print(system_prompt[:500])
+            continue
+
+        if user_input == "/stats":
+            s = stats()
+            print(f"[memory] {s}")
+            print(f"[memory] turnos en sesión actual: {sum(1 for m in messages if m['role'] != 'system')}")
+            continue
+
+        if user_input == "/historial":
+            recent = load_recent_turns(5)
+            print(f"\n--- ÚLTIMOS 5 TURNOS DEL DISCO ---")
+            for m in recent:
+                preview = m["content"][:80] + ("..." if len(m["content"]) > 80 else "")
+                print(f"  [{m['role']}] {preview}")
+            continue
+
+        # Mensaje normal
+        messages.append({"role": "user", "content": user_input})
+        append_turn("user", user_input, channel="cli")
+
+        print("\nChrisis> ", end="", flush=True)
+        try:
+            response = chat(messages, stream=True)
+        except Exception as e:
+            print(f"\n[error] {e}")
+            messages.pop()  # quitar el user message que falló
+            continue
+
+        # Guardar en historial en memoria + disco
+        messages.append({"role": "assistant", "content": response})
+        append_turn("assistant", response, channel="cli")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,143 @@
+"""Tools que Chrisis puede usar via function calling."""
+import json
+from datetime import datetime
+from pathlib import Path
+from config import WORKSPACE, LOGS_DIR
+
+
+def _safe_path(rel_path: str) -> Path:
+    target = (WORKSPACE / rel_path).resolve()
+    if not str(target).startswith(str(WORKSPACE.resolve())):
+        raise ValueError(f"Path fuera de workspace: {rel_path}")
+    return target
+
+
+def read_file(path: str) -> str:
+    try:
+        target = _safe_path(path)
+        if not target.exists():
+            return f"[error] No existe: {path}"
+        if not target.is_file():
+            return f"[error] No es archivo: {path}"
+        content = target.read_text(encoding="utf-8")
+        if len(content) > 10000:
+            content = content[:10000] + f"\n\n[truncado a 10000 chars de {len(content)} totales]"
+        return content
+    except Exception as e:
+        return f"[error] {e}"
+
+
+def list_dir(path: str = "") -> str:
+    try:
+        target = _safe_path(path) if path else WORKSPACE
+        if not target.is_dir():
+            return f"[error] No es directorio: {path}"
+        items = []
+        for p in sorted(target.iterdir()):
+            if p.name.startswith("."):
+                continue
+            kind = "DIR " if p.is_dir() else "FILE"
+            items.append(f"{kind}  {p.name}")
+        return "\n".join(items) if items else "[vacio]"
+    except Exception as e:
+        return f"[error] {e}"
+
+
+def write_log(category: str, content: str) -> str:
+    try:
+        if category not in ("daily", "transparency", "system"):
+            return f"[error] Categoria invalida: {category}. Usa: daily, transparency, system"
+        log_dir = LOGS_DIR / category
+        log_dir.mkdir(parents=True, exist_ok=True)
+        today = datetime.now().strftime("%Y-%m-%d")
+        log_file = log_dir / f"{today}.md"
+        timestamp = datetime.now().strftime("%H:%M")
+        with log_file.open("a", encoding="utf-8") as f:
+            f.write(f"\n## {timestamp}\n\n{content}\n")
+        return f"[ok] Log escrito en {category}/{today}.md"
+    except Exception as e:
+        return f"[error] {e}"
+
+
+TOOLS_SCHEMA = [
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "Lee un archivo del workspace de Chrisis. Usa paths relativos al workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Path relativo al workspace, ej: '01_SYSTEM/BLUEPRINT.md' o 'SOUL.md'"
+                    }
+                },
+                "required": ["path"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_dir",
+            "description": "Lista archivos y carpetas. Vacio = root del workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Path relativo al workspace. Vacio para root."
+                    }
+                },
+                "required": []
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "write_log",
+            "description": "Append entrada a log diario. Categoria: 'daily', 'transparency', o 'system'.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "category": {
+                        "type": "string",
+                        "enum": ["daily", "transparency", "system"]
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "Contenido a loguear"
+                    }
+                },
+                "required": ["category", "content"]
+            }
+        }
+    }
+]
+
+
+TOOL_FUNCTIONS = {
+    "read_file": read_file,
+    "list_dir": list_dir,
+    "write_log": write_log,
+}
+
+
+def execute_tool_call(name: str, arguments: dict) -> str:
+    if name not in TOOL_FUNCTIONS:
+        return f"[error] Tool desconocida: {name}"
+    try:
+        return TOOL_FUNCTIONS[name](**arguments)
+    except Exception as e:
+        return f"[error] Tool '{name}' fallo: {e}"
+
+
+if __name__ == "__main__":
+    print("--- list_dir() ---")
+    print(list_dir())
+    print("\n--- read_file('SOUL.md')[:300] ---")
+    print(read_file("SOUL.md")[:300])
+    print("\n--- write_log('system', 'test') ---")
+    print(write_log("system", "Test desde tools.py"))

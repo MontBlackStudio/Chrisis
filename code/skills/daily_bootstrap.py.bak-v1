@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""
+Daily Bootstrap MVP for Chrisis Sprint 2.
+
+Generates a simple daily context file based on:
+- latest conversation logs
+- current workspace docs
+- memory search results
+
+Output:
+~/chrisis/workspace/04_LOGS/daily/YYYY-MM-DD.md
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+
+HOME = Path.home()
+CHRISIS_ROOT = HOME / "chrisis"
+WORKSPACE = CHRISIS_ROOT / "workspace"
+CONVERSATIONS_DIR = CHRISIS_ROOT / "logs" / "conversations"
+DAILY_DIR = WORKSPACE / "04_LOGS" / "daily"
+
+MAX_RECENT_MESSAGES = 12
+
+
+def parse_jsonl_line(raw: str) -> dict[str, Any] | None:
+    raw = raw.strip()
+    if not raw:
+        return None
+
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+
+    return data if isinstance(data, dict) else None
+
+
+def extract_message(data: dict[str, Any]) -> tuple[str, str, str]:
+    timestamp = str(
+        data.get("timestamp")
+        or data.get("time")
+        or data.get("created_at")
+        or data.get("ts")
+        or ""
+    )
+
+    role = str(
+        data.get("role")
+        or data.get("speaker")
+        or data.get("author")
+        or data.get("from")
+        or "unknown"
+    )
+
+    content = str(
+        data.get("content")
+        or data.get("message")
+        or data.get("text")
+        or data.get("response")
+        or ""
+    ).strip()
+
+    return timestamp, role, content
+
+
+def latest_conversation_file() -> Path | None:
+    files = sorted(CONVERSATIONS_DIR.glob("*.jsonl"))
+    return files[-1] if files else None
+
+
+def load_recent_messages(limit: int = MAX_RECENT_MESSAGES) -> list[tuple[str, str, str]]:
+    file_path = latest_conversation_file()
+    if not file_path:
+        return []
+
+    messages: list[tuple[str, str, str]] = []
+
+    with file_path.open("r", encoding="utf-8") as f:
+        for raw in f:
+            data = parse_jsonl_line(raw)
+            if not data:
+                continue
+
+            timestamp, role, content = extract_message(data)
+            if content:
+                messages.append((timestamp, role, content))
+
+    return messages[-limit:]
+
+
+def read_file_safe(path: Path, max_chars: int = 5000) -> str:
+    try:
+        if not path.exists():
+            return ""
+        text = path.read_text(encoding="utf-8")
+        return text[:max_chars]
+    except Exception:
+        return ""
+
+
+def infer_status_from_docs() -> str:
+    tools = read_file_safe(WORKSPACE / "TOOLS.md", 3000)
+    identity = read_file_safe(WORKSPACE / "IDENTITY.md", 3000)
+
+    status = []
+
+    if "memory_search" in tools:
+        status.append("- memory_search MVP activo.")
+    if "Qwen 3 14B" in identity:
+        status.append("- Modelo primary confirmado: Qwen 3 14B-16k.")
+    if "Telegram" in identity:
+        status.append("- Canales activos incluyen CLI y Telegram.")
+
+    if not status:
+        status.append("- Estado técnico no inferido automáticamente.")
+
+    return "\n".join(status)
+
+
+def generate_daily_bootstrap() -> Path:
+    DAILY_DIR.mkdir(parents=True, exist_ok=True)
+
+    today = datetime.now().strftime("%Y-%m-%d")
+    output_path = DAILY_DIR / f"{today}.md"
+
+    recent_messages = load_recent_messages()
+    status = infer_status_from_docs()
+
+    lines = [
+        f"# Daily Bootstrap — {today}",
+        "",
+        "## Estado técnico inferido",
+        "",
+        status,
+        "",
+        "## Conversación reciente",
+        "",
+    ]
+
+    if recent_messages:
+        for timestamp, role, content in recent_messages:
+            clean = content.replace("\n", " ").strip()
+            if len(clean) > 500:
+                clean = clean[:500] + "..."
+            lines.append(f"- **{role}** [{timestamp}]: {clean}")
+    else:
+        lines.append("- No hay conversación reciente.")
+
+    lines.extend(
+        [
+            "",
+            "## Foco recomendado",
+            "",
+            "1. Consolidar Sprint 2 sin meter demasiadas features.",
+            "2. Mantener memory_search estable y útil.",
+            "3. Avanzar daily_bootstrap antes de voz, nube o visión.",
+            "",
+            "## Riesgos",
+            "",
+            "- Feature creep.",
+            "- Querer construir voz/nube/visión antes de estabilizar el uso diario.",
+            "- Olvidar que Chrisis debe usarse, no solo construirse.",
+            "",
+            "## Próximo paso sugerido",
+            "",
+            "Conectar daily_bootstrap como tool para que Chris pueda pedir: 'hazme el bootstrap de hoy'.",
+            "",
+        ]
+    )
+
+    output_path.write_text("\n".join(lines), encoding="utf-8")
+    return output_path
+
+
+def main() -> None:
+    output = generate_daily_bootstrap()
+    print(f"[daily_bootstrap] created: {output}")
+
+
+if __name__ == "__main__":
+    main()
